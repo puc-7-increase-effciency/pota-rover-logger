@@ -102,6 +102,17 @@ dialog{max-height:calc(100dvh - 24px)}
 .dlg-ft button{min-width:110px}
 #dlgOk{background:var(--acc);border-color:var(--acc);color:#1a1a1a;font-weight:700}
 #dlgOk:not(:disabled):hover{box-shadow:0 6px 16px #ffa72666;border-color:var(--acc)}
+dialog.danger{border-top-color:var(--warn)}dialog.danger .dlg-hd{color:var(--warn)}
+dialog.danger #dlgOk{background:var(--warn);border-color:var(--warn);color:#fff}
+dialog.danger #dlgOk:not(:disabled):hover{box-shadow:0 6px 16px #ef535066;border-color:var(--warn)}
+#dlgExtra:empty{display:none}#dlgExtra{padding-top:10px}
+.dlg-note{background:#3a1f1f;border:1px solid var(--warn);border-radius:6px;padding:10px 12px;font-size:14px;line-height:1.6;margin:0 0 10px}
+.dlg-note b{color:var(--warn)}
+.dlg-chk{display:flex;gap:10px;align-items:center;font-size:15px;color:var(--ink);font-weight:500;padding:6px 0;cursor:pointer}
+.dlg-chk input{width:22px;height:22px;min-height:0;accent-color:var(--warn);flex:none}
+.dlg-save{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+button.danger{border-color:var(--warn);color:var(--warn)}
+button.danger:not(:disabled):hover{background:#3a1f1f;border-color:var(--warn);box-shadow:0 6px 16px #ef535055}
 @media(prefers-reduced-motion:reduce){dialog[open]{animation:none}}
 footer{max-width:1240px;margin:0 auto;padding:0 16px 28px;font-size:12px;color:var(--sub);line-height:1.8}
 footer a{color:var(--pri)}footer a:hover{color:var(--acc)}
@@ -179,12 +190,13 @@ footer a{color:var(--pri)}footer a:hover{color:var(--acc)}
 
 <section id="logSec">
   <div class="row" style="justify-content:space-between;align-items:center">
-    <h2 style="margin:0">ログ <span id="cnt" class="muted"></span></h2>
+    <h2 style="margin:0">ログ <span id="cnt" class="muted"></span> <span id="logSt" class="st ok" style="font-size:14px"></span></h2>
     <div class="acts">
       <button class="sm" id="csvAll">CSV保存</button>
       <button class="sm" id="adiAll">全ADIF保存</button>
       <button class="sm" id="bkup">バックアップ</button>
       <button class="sm" id="restoreBtn">復元</button><input type="file" id="restore" accept=".json" hidden>
+      <button class="sm danger" id="clearAll">ログをすべて消去</button>
     </div>
   </div>
   <div class="scroll" style="margin-top:8px"><table id="log"><thead><tr><th>年月日</th><th>時刻JST</th><th>コールサイン</th><th>RST送</th><th>RST受</th><th>周波数</th><th>モード</th><th></th></tr></thead><tbody></tbody></table></div>
@@ -197,7 +209,7 @@ footer a{color:var(--pri)}footer a:hover{color:var(--acc)}
 
 <dialog id="spotDlg" aria-labelledby="dlgTitle">
   <div class="dlg-hd" id="dlgTitle">POTAにスポットします</div>
-  <div class="dlg-bd"><dl id="dlgBody"></dl></div>
+  <div class="dlg-bd"><dl id="dlgBody"></dl><div id="dlgExtra"></div></div>
   <form method="dialog" class="dlg-ft">
     <button value="cancel">キャンセル</button>
     <button value="ok" id="dlgOk" autofocus>スポット送信</button>
@@ -477,13 +489,20 @@ function qrtSpot(s) {
   return err ? {err} : {body: {activator: S.opcall, spotter: S.mycall, frequency: String(Math.round(f * 1e4) / 10), reference: ref, mode: $('mode').value, source: 'Web', comments: 'QRT'}};
 }
 // 確認画面（スポット・運用終了で共通）。rows: [見出し, 値(HTML), 1=大きく/'warn'=赤] / ['sep', 区切り見出し]
-function askDlg(title, rows, ok) {
+// o: {danger: 赤い警告表示, extra: 追加のHTML, okDisabled: 決定ボタンを最初は押せなくする, focusCancel: キャンセルを選んだ状態で開く, onOpen: 開いた後の処理}
+function askDlg(title, rows, ok, o = {}) {
   const d = $('spotDlg');
-  $('dlgTitle').textContent = title; $('dlgOk').textContent = ok;
+  d.classList.toggle('danger', !!o.danger);
+  $('dlgTitle').textContent = title; $('dlgOk').textContent = ok; $('dlgOk').disabled = !!o.okDisabled;
+  $('dlgExtra').innerHTML = o.extra || '';
   $('dlgBody').innerHTML = rows.map(([k, v, c]) => k === 'sep' ? `<dt class="sep">${v}</dt>`
     : `<dt>${k}</dt><dd${c === 1 ? ' class="big"' : c ? ` class="${c}"` : ''}>${v}</dd>`).join('');
   d.returnValue = '';
-  return new Promise(res => { d.addEventListener('close', () => res(d.returnValue === 'ok'), {once: true}); d.showModal(); $('dlgOk').focus(); });
+  return new Promise(res => {
+    d.addEventListener('close', () => res(d.returnValue === 'ok'), {once: true}); d.showModal();
+    (o.focusCancel ? d.querySelector('.dlg-ft button[value=cancel]') : $('dlgOk')).focus();
+    if (o.onOpen) o.onOpen();
+  });
 }
 function spotRows(b) {
   const p = PARKS.find(x => x.ref === b.reference);
@@ -514,6 +533,7 @@ function acts() {
   return [...m.entries()].reverse();
 }
 function renderLog() {
+  $('logSt').textContent = '';
   $('cnt').textContent = `${S.qsos.length} QSO`;
   $('log').tBodies[0].innerHTML = acts().map(([k, qs], i) => {
     const q0 = qs[0], ss = sessOf(q0.sid);
@@ -578,9 +598,15 @@ function adif(qs, ref) {
       + F('COMMENT', asc.test(noOf(q)) && noOf(q) ? 'JCC/JCG/AJA ' + noOf(q) : '') + '<EOR>';
   }).join('\n') + '\n';
 }
+// 全件をファイルに保存した記録（消去前の確認に使う）
+function markSaved() {
+  S.savedUpTo = Math.max(0, ...S.qsos.map(q => q.id)); S.savedAt = Date.now(); save(KEY, S);
+}
+const unsavedN = () => S.qsos.filter(q => q.id > (S.savedUpTo || 0)).length;
 $('adiAll').onclick = () => {
   if (!S.qsos.length) return;
   for (const [, qs] of acts()) { const p = qs[0].park; (p ? p.split(',') : ['']).forEach(r => dl(fname(qs[0], r), adif(qs, r))); }
+  markSaved();
 };
 $('csvAll').onclick = () => {
   const H = ['年月日', '時刻JST', 'コールサイン', 'RST送', 'RST受', '周波数MHz', 'バンド', 'モード', '運用コールサイン', '自局コールサイン', '公園', 'グリッド', 'JCC/JCG/AJA', '住所', '緯度', '経度', '日付UTC', '時刻UTC', '運用開始JST', '運用終了JST', '運用時間'];
@@ -589,8 +615,50 @@ $('csvAll').onclick = () => {
       ss ? jst(ss.start).date + ' ' + jst(ss.start).sec : '', ss && ss.end ? jst(ss.end).date + ' ' + jst(ss.end).sec : '', ss && ss.end ? hms(ss.end - ss.start) : '']; });
   const c = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
   dl(`pota-log-${jst(Date.now()).date.replace(/-/g, '')}.csv`, '\ufeff' + [H, ...rows].map(r => r.map(c).join(',')).join('\r\n'));
+  if (S.qsos.length) markSaved();
 };
-$('bkup').onclick = () => dl(`pota-log-backup-${jst(Date.now()).date.replace(/-/g, '')}.json`, JSON.stringify(S));
+function backup() { markSaved(); dl(`pota-log-backup-${jst(Date.now()).date.replace(/-/g, '')}.json`, JSON.stringify(S)); }
+$('bkup').onclick = backup;
+
+/* ---------- ログをすべて消去（2段階で確認） ---------- */
+$('clearAll').onclick = async () => {
+  const n = S.qsos.length, m = S.sessions.length;
+  if (!n && !m) { $('logSt').textContent = '消去するログはありません'; return; }
+  const when = t => t ? `${jst(t).date} ${jst(t).sec}` : '';
+  const savedRow = () => S.savedAt ? when(S.savedAt) : 'まだ保存していません';
+  const unsavedRow = () => unsavedN() ? `${unsavedN()} QSO` : 'なし';
+  // 1段階目：保存したかの確認
+  const ok1 = await askDlg('ログをすべて消去します（1/2）', [
+    ['ログ', `${n} QSO・${m} 運用`, 1],
+    ['最後の保存', `<span id="clrSaved">${savedRow()}</span>`, S.savedAt ? '' : 'warn'],
+    ['未保存', `<span id="clrUnsaved">${unsavedRow()}</span>`, unsavedN() ? 'warn' : '']],
+    '次へ', {danger: true, okDisabled: true, focusCancel: true, extra: `
+    <p class="dlg-note"><b>保存せずに消去すると、ログは復元できません。</b><br>消去する前に「バックアップ」（または全ADIF・CSV）でファイルに保存してください。</p>
+    <div class="dlg-save"><button type="button" class="sm" id="clrBk">いまバックアップを保存</button><span id="clrBkSt" class="st ok"></span></div>
+    <label class="dlg-chk"><input type="checkbox" id="clrChk">ログをファイルに保存しました</label>`,
+    onOpen: () => {
+      $('clrChk').onchange = () => { $('dlgOk').disabled = !$('clrChk').checked; };
+      $('clrBk').onclick = () => {
+        backup();
+        $('clrSaved').textContent = savedRow(); $('clrUnsaved').textContent = unsavedRow();
+        $('clrSaved').parentElement.className = ''; $('clrUnsaved').parentElement.className = '';
+        $('clrBkSt').textContent = '保存しました';
+      };
+    }});
+  if (!ok1) return;
+  // 2段階目：本当に消していいかの確認
+  const ok2 = await askDlg('本当にすべて消去しますか？（2/2）', [
+    ['消去するQSO', `${n} QSO`, 1], ['消去する運用', `${m} 運用`]]
+    .concat(unsavedN() ? [['未保存', `${unsavedN()} QSO（保存されていません）`, 'warn']] : []),
+    'すべて消去', {danger: true, focusCancel: true, extra: `
+    <p class="dlg-note"><b>この操作は取り消せません。</b>消去したログは元に戻せません。` +
+    (S.cur ? '<br>運用中の記録も消去されます（QRTスポットは送りません）。' : '') +
+    `<br>コールサインなどの設定、選んでいる公園、位置情報は残ります。</p>`});
+  if (!ok2) return;
+  S.qsos = []; S.sessions = []; S.cur = null; S.last = null; S.savedUpTo = 0; S.savedAt = null;
+  save(KEY, S); renderLog(); renderProg(); renderSess();
+  $('logSt').textContent = `ログをすべて消去しました（${n} QSO）`;
+};
 $('restoreBtn').onclick = () => $('restore').click();
 $('restore').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
