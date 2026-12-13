@@ -1,2 +1,3 @@
-# ビルド用の元データを除外
-tools/data/
+# 手元だけで使うビルド用ファイル（GitHubには上げない）
+tools_backup/
+tools/
