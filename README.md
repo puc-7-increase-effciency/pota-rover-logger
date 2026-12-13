@@ -21,6 +21,7 @@ POTA（Parks on the Air）で公園を次々に回りながら運用するため
   - 周波数：kHz
   - コメント：モード・JCC/JCG/AJA番号・市区町村名
   - 公園：2-ferで片方が自然公園の場合は、もう一方の公園でスポットします。
+  - 運用終了を押すと、コメント「QRT」で自動的にもう一度スポットします。
 - **出力**：
   - POTAアップロード用のADIF（UTC、`運用コールサイン@公園番号-日付.adi`）
   - CSV
@@ -43,25 +44,9 @@ POTA（Parks on the Air）で公園を次々に回りながら運用するため
 index.html        … ツール本体（これだけで動きます）
 ロガー起動.bat     … パソコンで使うときの起動用
 server.ps1        … ロガー起動.bat が使う、このパソコンの中だけで動く簡易サーバー
-tools/
-  template.html   … index.html の元（画面とプログラム）
-  muni.json       … 市区町村コード → JCC/JCG/区番号 の変換表
-  build.py        … index.html と muni.json を作るスクリプト
 ```
 
-## 変更・更新のしかた（Python 3.8以降）
-
-画面やプログラムを変えるときは、`tools/template.html` を編集してから、`index.html` を作り直します。`index.html` を直接編集すると、次に作り直したときに上書きされます。
-
-```
-python tools/build.py
-```
-
-市町村合併などでJARLのリストが更新されたら、元データを取り直して変換表も作り直します。元データは `tools/data/` にダウンロードされます。約50MBあるため、Gitには入れていません。
-
-```
-python tools/build.py --update-data
-```
+`index.html` には、市区町村コードからJCC/JCG/区番号を引く変換表が組み込まれています。変換表は、下のデータ出典の資料をもとに作成しました。
 
 ## データ出典
 

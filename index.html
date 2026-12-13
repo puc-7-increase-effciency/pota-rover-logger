@@ -320,7 +320,7 @@ function renderParks() {
 }
 function toggleParks(ref) {
   if (S.cur) {
-    if (!confirm('運用中です。現在の運用を終了して公園を切り替えますか？')) return;
+    if (!confirm('運用中です。現在の運用を終了して公園を切り替えますか？' + qrtNote(sessOf(S.cur)))) return;
     endSession();
   }
   S.parks = S.parks.includes(ref) ? S.parks.filter(r => r !== ref) : [...S.parks, ref];
@@ -352,16 +352,23 @@ function renderSess() {
 }
 function endSession() {
   const s = sessOf(S.cur); if (!s) return;
+  const q = qrtSpot(s);
   s.end = Date.now(); S.last = s.id; S.cur = null; S.parks = []; S.loc = {};
   save(KEY, S); showLoc(); renderParks(); renderProg(); renderSess(); renderLog();
   $('locSt').textContent = `運用終了：${s.park || '公園なし'}・${sessN(s.id)} QSO・${hms(s.end - s.start)}。次の公園で「現在地を取得」を押してください`;
   $('locSt').className = 'st ok';
   scrollTo({top: 0}); $('locBtn').focus();
+  const msg = $('locSt').textContent, st = $('locSt');
+  if (q.err) { st.textContent = msg + `（QRTスポットは未送信：${q.err}）`; return; }
+  st.textContent = msg + '（QRTスポット送信中…）';
+  postSpot(q.body).then(() => { st.textContent = msg + `（QRTスポット完了：${q.body.reference} ${q.body.frequency}kHz）`; },
+    e => { st.textContent = msg + `（QRTスポット失敗：${e.message}）`; st.className = 'st err'; });
 }
+const qrtNote = s => { const q = qrtSpot(s); return q.err ? `\n※QRTスポットは送れません（${q.err}）` : `\nQRTスポットを送信します（${q.body.reference} ${q.body.frequency}kHz ${q.body.mode}・コメント QRT）`; };
 $('endBtn').onclick = () => {
   const s = sessOf(S.cur); if (!s) return;
   const n = sessN(s.id);
-  if (confirm(`${s.park || '公園なし'} の運用を終了しますか？\n${n} QSO・運用時間 ${hms(Date.now() - s.start)}` + (n < 10 ? `\n（アクティベーション成立まであと${10 - n} QSO）` : ''))) endSession();
+  if (confirm(`${s.park || '公園なし'} の運用を終了しますか？\n${n} QSO・運用時間 ${hms(Date.now() - s.start)}` + (n < 10 ? `\n（アクティベーション成立まであと${10 - n} QSO）` : '') + qrtNote(s))) endSession();
 };
 function ord(v) {
   const day = jst(v.start).date, set = new Set(), refs = x => x.park.split(',').filter(Boolean);
@@ -441,9 +448,19 @@ const cityOf = l => { const m = muniOf(l.addr); return m ? (m.jcg ? m.c.replace(
 // ログ・ファイル用の住所（都道府県＋市区町村まで）
 const muniAddr = a => { const m = muniOf(a); return m ? m.p + m.c : (a || ''); };
 const isNat = r => { const p = PARKS.find(x => x.ref === r); return !!p && (/自然公園/.test(p.jn) || /Natur(e|al) Park/i.test(p.name)); };
-function spotRef() {
-  const non = S.parks.filter(r => !isNat(r));
-  return S.parks.length > 1 && non.length && non.length < S.parks.length ? non[0] : S.parks[0];
+function spotRef(refs = S.parks) {
+  const non = refs.filter(r => !isNat(r));
+  return refs.length > 1 && non.length && non.length < refs.length ? non[0] : refs[0];
+}
+async function postSpot(body) {
+  const r = await fetch('https://api.pota.app/spot/', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  if (!r.ok) throw new Error(`HTTP ${r.status} ${(await r.text()).slice(0, 120)}`);
+}
+// 運用終了時のQRTスポット内容（送れない場合は理由を返す）
+function qrtSpot(s) {
+  const ref = spotRef((s.park || '').split(',').filter(Boolean)), f = parseFreq($('freq').value);
+  const err = !S.opcall ? '運用コールサインが未入力' : !S.mycall ? '自局コールサインが未入力' : !ref ? '公園なし' : !f ? '周波数が未入力' : '';
+  return err ? {err} : {body: {activator: S.opcall, spotter: S.mycall, frequency: String(Math.round(f * 1e4) / 10), reference: ref, mode: $('mode').value, source: 'Web', comments: 'QRT'}};
 }
 function askSpot(b) {
   const p = PARKS.find(x => x.ref === b.reference), d = $('spotDlg');
@@ -463,8 +480,7 @@ $('spotBtn').onclick = async () => {
   if (!await askSpot(body)) return;
   $('spotBtn').disabled = true; st.textContent = 'スポット送信中…'; st.className = 'st muted';
   try {
-    const r = await fetch('https://api.pota.app/spot/', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-    if (!r.ok) throw new Error(`HTTP ${r.status} ${(await r.text()).slice(0, 120)}`);
+    await postSpot(body);
     st.textContent = `スポット完了 ${jst(Date.now()).sec}：${ref} ${body.frequency}kHz ${mode}`; st.className = 'st ok';
   } catch (e) { st.textContent = 'スポット失敗: ' + e.message; st.className = 'st err'; }
   setTimeout(() => $('spotBtn').disabled = false, 5000);
