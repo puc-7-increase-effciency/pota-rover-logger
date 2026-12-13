@@ -88,12 +88,16 @@ dialog[open]{animation:dlgIn .2s ease-out}
 dialog::backdrop{background:#000a;backdrop-filter:blur(3px)}
 @keyframes dlgIn{from{opacity:0;transform:translateY(12px) scale(.96)}to{opacity:1;transform:none}}
 .dlg-hd{padding:14px 18px 6px;font-size:18px;font-weight:700;color:var(--acc)}
-.dlg-bd{padding:4px 18px 8px}
+.dlg-bd{padding:4px 18px 8px;max-height:calc(100dvh - 170px);overflow-y:auto}
+dialog{max-height:calc(100dvh - 24px)}
+@media(max-width:600px){.dlg-bd dt,.dlg-bd dd{padding-block:6px}.dlg-bd dd.big{font-size:18px}.dlg-hd{padding-top:12px}.dlg-ft{padding-block:10px 12px}.dlg-ft button{min-width:0;white-space:nowrap;padding-inline:12px}}
 .dlg-bd dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0;margin:0}
 .dlg-bd dt{color:var(--sub);font-size:13px;padding:8px 14px 8px 0;border-bottom:1px solid var(--line)}
 .dlg-bd dd{margin:0;padding:8px 0;border-bottom:1px solid var(--line);font-weight:500;overflow-wrap:anywhere}
 .dlg-bd dd.big{font:700 20px "Roboto Mono",ui-monospace,monospace;color:var(--acc)}
 .dlg-bd dd small{display:block;color:var(--sub);font-size:13px;font-weight:400}
+.dlg-bd dt.sep{grid-column:1/-1;color:var(--acc);font-size:14px;font-weight:700;padding:16px 0 4px}
+.dlg-bd dd.warn{color:var(--warn)}
 .dlg-ft{display:flex;gap:8px;justify-content:flex-end;padding:12px 18px 16px;margin:0}
 .dlg-ft button{min-width:110px}
 #dlgOk{background:var(--acc);border-color:var(--acc);color:#1a1a1a;font-weight:700}
@@ -321,9 +325,9 @@ function renderParks() {
     <span class="d mono">${p.d != null ? (p.d < 10 ? p.d.toFixed(2) : p.d.toFixed(0)) + 'km' : ''}</span></li>`).join('');
   renderSel();
 }
-function toggleParks(ref) {
+async function toggleParks(ref) {
   if (S.cur) {
-    if (!confirm('運用中です。現在の運用を終了して公園を切り替えますか？' + qrtNote(sessOf(S.cur)))) return;
+    if (!await askEnd(sessOf(S.cur), '運用を終了して公園を切り替えます')) return;
     endSession();
   }
   S.parks = S.parks.includes(ref) ? S.parks.filter(r => r !== ref) : [...S.parks, ref];
@@ -367,11 +371,18 @@ function endSession() {
   postSpot(q.body).then(() => { st.textContent = msg + `（QRTスポット完了：${q.body.reference} ${q.body.frequency}kHz）`; },
     e => { st.textContent = msg + `（QRTスポット失敗：${e.message}）`; st.className = 'st err'; });
 }
-const qrtNote = s => { const q = qrtSpot(s); return q.err ? `\n※QRTスポットは送れません（${q.err}）` : `\nQRTスポットを送信します（${q.body.reference} ${q.body.frequency}kHz ${q.body.mode}・コメント QRT）`; };
-$('endBtn').onclick = () => {
+// 運用終了の確認（QRTスポットの内容も同じ画面で確認する）
+function askEnd(s, title) {
+  const n = sessN(s.id), q = qrtSpot(s);
+  const parks = (s.park || '').split(',').filter(Boolean).map(r => { const p = PARKS.find(x => x.ref === r); return esc(r) + (p ? `<small>${esc(p.jn)}</small>` : ''); }).join('') || '公園なし';
+  const rows = [['公園', parks], ['交信数', `${n} QSO` + (n < 10 ? `<small>アクティベーション成立まであと ${10 - n} QSO</small>` : ''), 1],
+    ['運用時間', hms(Date.now() - s.start), 1], ['sep', 'QRTスポット'],
+    ...(q.err ? [['送信', `送れません（${esc(q.err)}）`, 'warn']] : spotRows(q.body))];
+  return askDlg(title, rows, q.err ? '運用終了' : '運用終了＋QRTスポット');
+}
+$('endBtn').onclick = async () => {
   const s = sessOf(S.cur); if (!s) return;
-  const n = sessN(s.id);
-  if (confirm(`${s.park || '公園なし'} の運用を終了しますか？\n${n} QSO・運用時間 ${hms(Date.now() - s.start)}` + (n < 10 ? `\n（アクティベーション成立まであと${10 - n} QSO）` : '') + qrtNote(s))) endSession();
+  if (await askEnd(s, '運用を終了します')) endSession();
 };
 function ord(v) {
   const day = jst(v.start).date, set = new Set(), refs = x => x.park.split(',').filter(Boolean);
@@ -465,15 +476,22 @@ function qrtSpot(s) {
   const err = !S.opcall ? '運用コールサインが未入力' : !S.mycall ? '自局コールサインが未入力' : !ref ? '公園なし' : !f ? '周波数が未入力' : '';
   return err ? {err} : {body: {activator: S.opcall, spotter: S.mycall, frequency: String(Math.round(f * 1e4) / 10), reference: ref, mode: $('mode').value, source: 'Web', comments: 'QRT'}};
 }
-function askSpot(b) {
-  const p = PARKS.find(x => x.ref === b.reference), d = $('spotDlg');
-  const rows = [['アクティベータ', esc(b.activator), 1], ['スポッター', esc(b.spotter)],
-    ['公園', esc(b.reference) + (p ? `<small>${esc(p.jn)}</small>` : '')], ['周波数', esc(b.frequency) + ' kHz', 1],
-    ['モード', esc(b.mode)], ['コメント', esc(b.comments)]];
-  $('dlgBody').innerHTML = rows.map(([k, v, big]) => `<dt>${k}</dt><dd${big ? ' class="big"' : ''}>${v}</dd>`).join('');
+// 確認画面（スポット・運用終了で共通）。rows: [見出し, 値(HTML), 1=大きく/'warn'=赤] / ['sep', 区切り見出し]
+function askDlg(title, rows, ok) {
+  const d = $('spotDlg');
+  $('dlgTitle').textContent = title; $('dlgOk').textContent = ok;
+  $('dlgBody').innerHTML = rows.map(([k, v, c]) => k === 'sep' ? `<dt class="sep">${v}</dt>`
+    : `<dt>${k}</dt><dd${c === 1 ? ' class="big"' : c ? ` class="${c}"` : ''}>${v}</dd>`).join('');
   d.returnValue = '';
   return new Promise(res => { d.addEventListener('close', () => res(d.returnValue === 'ok'), {once: true}); d.showModal(); $('dlgOk').focus(); });
 }
+function spotRows(b) {
+  const p = PARKS.find(x => x.ref === b.reference);
+  return [['アクティベータ', esc(b.activator), 1], ['スポッター', esc(b.spotter)],
+    ['公園', esc(b.reference) + (p ? `<small>${esc(p.jn)}</small>` : '')], ['周波数', esc(b.frequency) + ' kHz', 1],
+    ['モード', esc(b.mode)], ['コメント', esc(b.comments)]];
+}
+const askSpot = b => askDlg('POTAにスポットします', spotRows(b), 'スポット送信');
 $('spotBtn').onclick = async () => {
   const st = $('spotSt'), f = parseFreq($('freq').value), ref = spotRef(), mode = $('mode').value;
   const err = !S.opcall ? '運用コールサインを入力してください' : !S.mycall ? '自局コールサインを入力してください'
