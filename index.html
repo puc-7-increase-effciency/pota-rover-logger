@@ -127,6 +127,10 @@ dialog.danger #dlgOk:not(:disabled):hover{box-shadow:0 6px 16px #ef535066;border
 #jaTbl td.cm{white-space:normal;min-width:160px;color:var(--sub)}
 /* remarks / dialog input */
 input.rmk{min-width:150px;min-height:34px;padding:4px 8px;font-size:14px}
+input.rmk::placeholder{color:var(--sub);opacity:.8;font-style:italic}
+.fxg{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:6px;font-size:13px;color:var(--sub)}
+.fxg input{width:auto;min-width:140px;flex:1 1 140px;min-height:34px;padding:4px 8px;font-size:14px}
+#fxRow input:disabled{opacity:.5}
 .dlg-bd dd input{min-height:40px;padding:6px 10px}
 button.danger{border-color:var(--warn);color:var(--warn)}
 button.danger:not(:disabled):hover{background:#3a1f1f;border-color:var(--warn);box-shadow:0 6px 16px #ef535055}
@@ -168,6 +172,11 @@ footer a{color:var(--pri)}footer a:hover{color:var(--acc)}
     <div style="grid-column:1/-1"><label for="f_addr">住所</label><input id="f_addr"></div>
   </div>
   <div style="margin-top:12px"><label>運用中の公園（複数選択で2-fer）</label><div id="selParks" class="muted">下のリストから選択してください</div></div>
+  <div class="row" id="fxRow" style="margin-top:8px">
+    <div style="flex:1 1 150px"><label for="fx1">この公園の固定Remarks1</label><input id="fx1" autocomplete="off"></div>
+    <div style="flex:1 1 150px"><label for="fx2">この公園の固定Remarks2</label><input id="fx2" autocomplete="off"></div>
+  </div>
+  <div class="muted" style="margin-top:4px">この公園のQSO全部に入ります（QSOごとにRemarksを書いた場合はそちらが優先）。次に同じ公園へ来たときも自動で入ります。</div>
   <div class="row" style="margin-top:8px">
     <div style="flex:1 1 200px"><label for="pq">公園を検索（番号・名前）</label><input id="pq" placeholder="例: JP-0117 / 高尾"></div>
     <button class="sm" id="parkReload" title="POTAから公園リストを再取得">リスト更新</button>
@@ -255,7 +264,7 @@ const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d }
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) { alert('保存に失敗しました: ' + e.message) } };
 
 let S = load(KEY, null) || {mycall:'', loc:{}, parks:[], freq:'', mode:'CW', qsos:[]};
-S.sessions ||= []; S.cur ??= null; S.last ??= null;
+S.sessions ||= []; S.cur ??= null; S.last ??= null; S.parkRmk ||= {};
 let PARKS = [];
 
 /* ---------- 計算 ---------- */
@@ -377,7 +386,31 @@ $('parks').onclick = e => { const li = e.target.closest('li'); if (li) togglePar
 $('parks').onkeydown = e => { const li = e.target.closest('li'); if (li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleParks(li.dataset.ref); } };
 $('pq').oninput = renderParks;
 $('parkReload').onclick = () => loadParks(true);
+/* ---------- 公園別の固定Remarks ---------- */
+const pk = p => String(p || '').split(',').filter(Boolean).sort().join(',');   // 2-ferは選んだ順に関係なく同じ組み合わせ
+const fx = (park, k) => (S.parkRmk[pk(park)] || {})[k] || '';
+const rmk = (q, k) => q[k] || fx(q.park, k);                                       // QSO個別の内容が優先
+function setFx(park, k, v) {
+  const key = pk(park); if (!key) return;
+  const o = {...(S.parkRmk[key] || {}), [k]: v};
+  if (o.r1 || o.r2) S.parkRmk[key] = o; else delete S.parkRmk[key];
+  save(KEY, S); syncFx();
+}
+function syncFx() {
+  const key = pk(S.parks.join(','));
+  for (const k of ['r1', 'r2']) {
+    const i = $(k === 'r1' ? 'fx1' : 'fx2');
+    i.disabled = !key; i.placeholder = key ? '' : '公園を選ぶと入力できます';
+    if (document.activeElement !== i) i.value = key ? fx(key, k) : '';
+  }
+  document.querySelectorAll('#log input.fx').forEach(i => { if (document.activeElement !== i) i.value = fx(i.dataset.p, i.dataset.k); });
+  document.querySelectorAll('#log input.rmk').forEach(i => { i.placeholder = fx(i.dataset.p, i.dataset.k); });
+}
+$('fx1').onchange = () => setFx(S.parks.join(','), 'r1', $('fx1').value.trim());
+$('fx2').onchange = () => setFx(S.parks.join(','), 'r2', $('fx2').value.trim());
+['fx1', 'fx2'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) $(id).blur(); }));
 function renderSel() {
+  syncFx();
   $('selParks').innerHTML = S.parks.length ? S.parks.map(r => {
     const p = PARKS.find(x => x.ref === r);
     return `<span class="chip">${esc(r)} ${esc(p ? p.jn : '')}<button data-r="${esc(r)}" aria-label="選択解除">×</button></span>`;
@@ -622,21 +655,24 @@ function renderLog() {
     const nm = q0.park.split(',').filter(Boolean).map(r => { const p = PARKS.find(x => x.ref === r); return esc(r) + (p ? ' ' + esc(p.jn) : ''); }).join(' + ') || '公園なし';
     return `<tr class="grp"><td colspan="10">${ss ? `<b>${ord(ss).place}カ所目・${ord(ss).park}公園目</b>　` : ''}<b>${nm}</b>　${esc(jst(msOf(q0)).date)}　${tm}　<b>${qs.length}</b> QSO${qs.length >= 10 ? ' ✓' : ''}<br>
       <span class="mono">GL ${esc(q0.grid || '-')}　JCC/JCG/AJA ${esc(noOf(q0) || '-')}</span>　${esc(q0.addr || '')}
+      ${pk(q0.park) ? `<div class="fxg">固定Remarks1<input class="fx" data-p="${esc(q0.park)}" data-k="r1" value="${esc(fx(q0.park, 'r1'))}" aria-label="この公園の固定Remarks1">
+        固定Remarks2<input class="fx" data-p="${esc(q0.park)}" data-k="r2" value="${esc(fx(q0.park, 'r2'))}" aria-label="この公園の固定Remarks2"></div>` : ''}
       <div class="acts"><button class="sm" data-adi="${esc(k)}">このADIFを保存</button></div></td></tr>` +
       qs.slice().reverse().map(q => `<tr><td class="mono">${esc(jst(msOf(q)).date)}</td><td class="mono">${esc(jst(msOf(q)).time)}</td><td class="mono"><b>${esc(q.call)}</b></td>
       <td class="mono">${esc(q.rsts)}</td><td class="mono">${esc(q.rstr)}</td><td class="mono">${esc(Number(q.freq).toFixed(3))}</td><td>${esc(q.mode)}</td>
-      <td><input class="rmk" data-id="${q.id}" data-k="r1" value="${esc(q.r1 || '')}" aria-label="Remarks1"></td>
-      <td><input class="rmk" data-id="${q.id}" data-k="r2" value="${esc(q.r2 || '')}" aria-label="Remarks2"></td>
+      <td><input class="rmk" data-id="${q.id}" data-p="${esc(q.park)}" data-k="r1" value="${esc(q.r1 || '')}" placeholder="${esc(fx(q.park, 'r1'))}" aria-label="Remarks1"></td>
+      <td><input class="rmk" data-id="${q.id}" data-p="${esc(q.park)}" data-k="r2" value="${esc(q.r2 || '')}" placeholder="${esc(fx(q.park, 'r2'))}" aria-label="Remarks2"></td>
       <td><button class="sm" data-ed="${q.id}">修正</button> <button class="sm" data-del="${q.id}">削除</button></td></tr>`).join('');
   }).join('') || '<tr><td colspan="10" class="muted">まだQSOはありません</td></tr>';
 }
 // Remarks はその場で入力・保存（Enterで確定）
 $('log').addEventListener('change', e => {
+  const f = e.target.closest('input.fx'); if (f) { setFx(f.dataset.p, f.dataset.k, f.value.trim()); return; }
   const i = e.target.closest('input.rmk'); if (!i) return;
   const q = S.qsos.find(x => x.id == i.dataset.id); if (!q) return;
   q[i.dataset.k] = i.value.trim(); save(KEY, S);
 });
-$('log').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target.matches('input.rmk')) e.target.blur(); });
+$('log').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target.matches('input.rmk, input.fx')) e.target.blur(); });
 $('log').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.del) {
@@ -686,8 +722,8 @@ function adif(qs, ref) {
       + ((r => r ? F('MY_SIG', 'POTA') + F('MY_SIG_INFO', r.split(',')[0]) + F('MY_POTA_REF', r) : '')(ref === undefined ? q.park : ref))
       + F('MY_GRIDSQUARE', q.grid) + F('MY_STATE', q.pn) + F('MY_CNTY', cnty(noOf(q)))
       + (q.lat != null ? F('MY_LAT', ll(q.lat, 'N', 'S')) + F('MY_LON', ll(q.lon, 'E', 'W')) : '')
-      + F('COMMENT', q.r1 && asc.test(q.r1) ? q.r1 : asc.test(noOf(q)) && noOf(q) ? 'JCC/JCG/AJA ' + noOf(q) : '')
-      + F('NOTES', q.r2 && asc.test(q.r2) ? q.r2 : '') + '<EOR>';
+      + F('COMMENT', rmk(q, 'r1') && asc.test(rmk(q, 'r1')) ? rmk(q, 'r1') : asc.test(noOf(q)) && noOf(q) ? 'JCC/JCG/AJA ' + noOf(q) : '')
+      + F('NOTES', rmk(q, 'r2') && asc.test(rmk(q, 'r2')) ? rmk(q, 'r2') : '') + '<EOR>';
   }).join('\n') + '\n';
 }
 // 全件をファイルに保存した記録（消去前の確認に使う）
@@ -710,7 +746,7 @@ $('csvAll').onclick = () => {
   const H = ['年月日', '時刻JST', 'コールサイン', 'RST送', 'RST受', '周波数MHz', 'バンド', 'モード', '運用コールサイン', '自局コールサイン', '公園', 'グリッド', 'JCC/JCG/AJA', '住所', '緯度', '経度', '日付UTC', '時刻UTC', '運用開始JST', '運用終了JST', '運用時間', 'Remarks1', 'Remarks2'];
   const rows = S.qsos.map(q => { const J = jst(msOf(q)), ss = sessOf(q.sid);
     return [J.date, J.time, q.call, q.rsts, q.rstr, q.freq, q.band, q.mode, q.opcall || q.mycall, q.mycall, q.park, q.grid, noOf(q), q.addr, q.lat, q.lon, q.date, q.time,
-      ss ? jst(ss.start).date + ' ' + jst(ss.start).sec : '', ss && ss.end ? jst(ss.end).date + ' ' + jst(ss.end).sec : '', ss && ss.end ? hms(ss.end - ss.start) : '', q.r1 || '', q.r2 || '']; });
+      ss ? jst(ss.start).date + ' ' + jst(ss.start).sec : '', ss && ss.end ? jst(ss.end).date + ' ' + jst(ss.end).sec : '', ss && ss.end ? hms(ss.end - ss.start) : '', rmk(q, 'r1'), rmk(q, 'r2')]; });
   const c = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
   dl(`pota-log-${jst(Date.now()).date.replace(/-/g, '')}.csv`, '\ufeff' + [H, ...rows].map(r => r.map(c).join(',')).join('\r\n'));
   if (S.qsos.length) markSaved();
@@ -767,6 +803,7 @@ $('restore').onchange = async e => {
     add.forEach(q => q.addr = muniAddr(q.addr));
     S.qsos = [...S.qsos, ...add].sort((a, b) => a.id - b.id);
     for (const k of ['mycall', 'opcall', 'freq', 'mode']) if (!S[k] && d[k]) S[k] = d[k];
+    for (const [k, v] of Object.entries(d.parkRmk || {})) if (!S.parkRmk[k]) S.parkRmk[k] = v;
     $('mycall').value = S.mycall || ''; $('opcall').value = S.opcall || ''; $('freq').value = S.freq || ''; $('mode').value = S.mode || 'CW';
     const sids = new Set(S.sessions.map(x => x.id));
     S.sessions = [...S.sessions, ...(d.sessions || []).filter(x => !sids.has(x.id))];
