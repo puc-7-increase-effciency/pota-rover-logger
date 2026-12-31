@@ -227,7 +227,8 @@ footer a{color:var(--pri)}footer a:hover{color:var(--acc)}
   <div class="row" style="justify-content:space-between;align-items:center">
     <h2 style="margin:0">ログ <span id="cnt" class="muted"></span> <span id="logSt" class="st ok" style="font-size:14px"></span></h2>
     <div class="acts">
-      <button class="sm" id="csvAll">CSV保存</button>
+      <button class="sm" id="csvHam">HAMLOG用CSV保存</button>
+      <button class="sm" id="csvAll">CSV保存（表計算用）</button>
       <button class="sm" id="adiAll">全ADIF保存（個別）</button>
       <button class="sm" id="adiOne">全ADIF保存（1ファイル）</button>
       <button class="sm" id="bkup">バックアップ</button>
@@ -750,6 +751,47 @@ $('csvAll').onclick = () => {
   const c = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
   dl(`pota-log-${jst(Date.now()).date.replace(/-/g, '')}.csv`, '\ufeff' + [H, ...rows].map(r => r.map(c).join(',')).join('\r\n'));
   if (S.qsos.length) markSaved();
+};
+/* ---------- Turbo HAMLOG用CSV（見出しなし・15列・Shift_JIS） ---------- */
+// ブラウザにはShift_JISへの変換がないので、読み取り側（TextDecoder）から逆引き表を作る
+let SJ = null;
+function sjis(t) {
+  if (!SJ) {
+    SJ = new Map(); const d = new TextDecoder('shift_jis');
+    for (let h = 0x81; h <= 0xfc; h++) {
+      if (h > 0x9f && h < 0xe0 || h >= 0xed && h <= 0xf9) continue;   // 半角カナ・重複領域・外字は使わない
+      for (let l = 0x40; l <= 0xfc; l++) {
+        if (l === 0x7f) continue;
+        const c = d.decode(new Uint8Array([h, l]));
+        if ([...c].length === 1 && c !== '\ufffd' && !SJ.has(c)) SJ.set(c, [h, l]);
+      }
+    }
+    for (let b = 0xa1; b <= 0xdf; b++) SJ.set(String.fromCharCode(0xff61 + b - 0xa1), [b]);
+    for (const [a, b] of [['〜', '～'], ['−', '－'], ['—', '―'], ['–', '-'], ['¥', '\\']]) if (!SJ.has(a)) SJ.set(a, SJ.get(b) || [b.charCodeAt(0)]);
+  }
+  return [...t].map(c => c.charCodeAt(0) < 0x80 ? [c.charCodeAt(0)] : SJ.get(c) || [0x3f]);   // 表せない文字は ?
+}
+// HAMLOGの欄の長さ（バイト）に収める。全角文字の途中では切らない
+function hcol(v, max) {
+  const b = [];
+  for (const c of sjis(String(v ?? '').replace(/[\x00-\x1f]+/g, ' '))) { if (b.length + c.length > max) return {b, cut: true}; b.push(...c); }
+  return {b, cut: false};
+}
+$('csvHam').onclick = () => {
+  if (!S.qsos.length) return;
+  const M = {DIGITALVOICE: 'DV'}, out = []; let cut = 0;
+  for (const q of S.qsos.slice().sort((a, b) => msOf(a) - msOf(b) || a.id - b.id)) {
+    const J = jst(msOf(q));
+    // Call, Date, Time, His, My, Freq, Mode, Code, GL, QSL, Name, QTH, Remarks1, Remarks2, Flag
+    // Code・GL・Name・QTH は相手局の欄なので空にする（自局の運用地は入れない）
+    const row = [[q.call, 20], [J.date.slice(2).replace(/-/g, '/'), 8], [J.time.slice(0, 5) + 'J', 6], [q.rsts, 3], [q.rstr, 3], [q.freq, 7], [M[q.mode] || q.mode, 4],
+      ['', 6], ['', 6], ['', 3], ['', 12], ['', 28], [rmk(q, 'r1'), 54], [rmk(q, 'r2'), 54], ['0', 1]].map(([v, n]) => hcol(v, n));
+    if (row.some(c => c.cut)) cut++;
+    row.forEach((c, i) => { if (i) out.push(0x2c); out.push(0x22); for (const x of c.b) { if (x === 0x22) out.push(0x22); out.push(x); } out.push(0x22); });
+    out.push(13, 10);
+  }
+  dl(`${(S.opcall || S.qsos[0].opcall || S.qsos[0].mycall || 'NOCALL').replace(/\//g, '-')}-hamlog-${jst(Date.now()).date.replace(/-/g, '')}.csv`, new Uint8Array(out));
+  $('logSt').textContent = cut ? `HAMLOGの欄に入りきらない${cut}件は、末尾を切って保存しました` : '';
 };
 function backup() { markSaved(); dl(`pota-log-backup-${jst(Date.now()).date.replace(/-/g, '')}.json`, JSON.stringify(S)); }
 $('bkup').onclick = backup;
